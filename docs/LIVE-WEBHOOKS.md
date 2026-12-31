@@ -1,0 +1,47 @@
+# Live payment reconciliation and merchant webhooks
+
+Use the optional live service with [migration 010](../migrations/010.sql). Sign in as an owner or administrator, select a merchant and open **Reconciliation → Live reconciliation**. The console uses [the live contract](../contracts/0.1.0/live.json) at `/v1/live/monitor`. GET returns the latest payments. POST history reads pages of 25 by section, provider and exact order ID. Sessions are checked against current merchant access. The demo, API keys and sandbox webhooks have separate access paths.
+
+## Receive evidence
+
+Use an individual endpoint and signing secret for each merchant and processor. Only expose the exact HTTPS POST routes under `/hooks/live/{tenant}/` shown in Incoming webhooks. The local stack provisions no external ingress. Preserve the original uncompressed JSON bytes, content type and signature headers. Disable body logging, caching and redirects. The dashboard accepts at most 64 KiB. Keep the administration API private.
+
+| Provider                                                                              | Subscribe to                                                            | How Payrako decides                                                                                                                                                                                                |
+| ------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| [Jèko](https://developer.jeko.africa/docs/webhooks/integration)                       | `TRANSACTION_COMPLETED`                                                 | Verify HMAC over the raw body with the store secret. A successful collection must match the store, generated order and attempt, operator, XOF amount and known request ID.                                         |
+| [Stripe](https://docs.stripe.com/webhooks)                                            | Checkout session completed, expired and asynchronous success or failure | Verify Stripe-Signature with the live endpoint key. Verify the account, request metadata and totals, then retrieve the Checkout Session.                                                                           |
+| [Adyen](https://docs.adyen.com/development-resources/webhooks/handle-webhook-events/) | Standard JSON `AUTHORISATION`                                           | Verify HMAC on every item. Treat additional payment link IDs as hints. Read the link using the merchant’s own account. A completed link indicates authorisation. Capture and settlement require separate evidence. |
+
+See the [hosted setup](HOSTED-COLLECTIONS.md#optional-notifications) and [direct setup](LIVE-COLLECTIONS.md) for exact event names and credentials. Re-enter each secret when replacing the corresponding binding. A saved key does not establish network reachability.
+
+Acknowledge authenticated, relevant events after the receipt and its effect or scheduled check commit. Ignore unrelated signed event types. Reject invalid signatures. Keep the direct Jèko conflict response at HTTP 409 after recording the discrepancy. Repeated evidence increments a counter. No provider body, redirect, payer number or cleartext PSP session ID is included in the journal.
+
+## Resolve an open payment
+
+- **Payments** shows open and closed collections. **Check** reads the original account. If the connection was revoked, restore the same store. If the reference is missing, open its account, identify the request in the PSP console and supply the exact request ID. The server checks the result against the collection. Never create a second payment to establish status.
+- **Receipts** shows scheduled checks, confirmations and discrepancies. Compare the figures with the merchant order and investigate the PSP record. A manager's acknowledgement records the reviewer and time. It has no effect on the payment.
+- **Checks** distinguishes manual, webhook and scheduled reads. The worker scans every 15 seconds for up to eight due collections per processor. Reads take a 60-second lease. A later receipt can wake the worker again. An expired response cannot overwrite a newer result. Unknown reads use increasing delays starting at 60 seconds and respect longer provider intervals. Polling runs for 24 hours from creation or one hour from a new eligible hosted notification. After that use a manual check.
+- **Deliveries** shows merchant HTTP outcomes and retries. Check routing, DNS, certificates and the receiver's signature validation. Recover a failed delivery with **Replay** after fixing the cause. An order already confirmed at the processor stays confirmed even if delivery fails.
+
+## Notify a merchant
+
+1. Register a merchant-controlled, public HTTPS URL on port 443. Omit credentials, query and fragment. Confirm with password and any required second factor. The console displays the new signing key once. Store it in the receiving server’s secret manager. The full URL and key are encrypted with the live keyring.
+2. Use [verifyLiveEvent in the Node SDK](https://github.com/payrako/self-hosted-sdk-js#live-notifications) on the unmodified body, check the expected tenant, and select **Send test**. For a verified `webhook.test`, return 2xx with `Payrako-Ack` equal to the incoming `webhook-id`. Only an acknowledged test enables new payment notifications. A test carries null data.
+3. For payments, durably record the signed event before returning 2xx. Deduplicate on the merchant and event ID. For each collection ID apply only revisions greater than the last applied revision. Events can arrive more than once and out of order. The revision can start above one for pre-existing payments. There is no historical backfill.
+4. Replace or remove a destination with fresh authentication. This cancels outstanding deliveries to the old version. A request already in flight can still reach the old receiver. Replacement issues a fresh key and requires another signed test. The hosting operator can rotate the wrapping key separately.
+
+The signed message uses [Standard Webhooks headers](https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md). The timestamp header is the time of this attempt in Unix seconds. The signed bytes concatenate the event ID, a period, that timestamp, another period and the exact JSON body. The `v1,` signature is Base64 HMAC-SHA256 with the Base64-decoded key after `whsec_`. Check a five-minute time window. The body timestamp is the immutable event creation time.
+
+The body contains `id`, `tenant`, `environment` set to `live`, `timestamp`, `type` and `data`. The types are `webhook.test`, `payment.pending`, `payment.unknown`, `payment.confirmed`, `payment.declined` and `payment.rejected`. Payment data includes the collection ID, orderId, provider, amount, currency, method, revision and status. Amounts are integers in XOF units or EUR and USD cents. Treat order IDs as opaque, non-personal references.
+
+## Delivery operations
+
+The same database transaction writes the status, revision and outbox record. Delivery uses separate short claims and network operations outside transactions. Workers scan every three seconds and reclaim abandoned sends after 30 seconds. They retry failed payment deliveries up to six attempts in total, using delays of 15, 60, 240, 960 and 3600 seconds plus up to four seconds of jitter. Blocked addresses and unusable destination keys require intervention. Tests are single attempts. Replaying an exhausted payment notification preserves its event ID and body and signs again with the current attempt time. Suspended merchants cannot start new delivery attempts.
+
+Requests time out after five seconds. The sender checks all DNS results on every attempt, rejects special-use addresses, pins the selected address and preserves the HTTPS hostname. It follows no redirects. Add [network egress controls](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html) at the hosting boundary. Monitor failed deliveries, open discrepancies, pending payments past the automatic window, provider throttling and worker errors. Set an explicit retention policy before hosting. These records are durable and are not automatically purged.
+
+Before upgrade, pause intake and back up PostgreSQL and the independent keyrings. Apply migrations through 015, upgrade the live service, then upgrade the dashboard. The isolated process still uses a single replica for short-lived payment reviews. For rollback, stop live intake and delivery, preserve the ledger, outbox and keyrings, and reconcile outstanding requests before resuming. Older writers cannot maintain the new journal. See [the architecture decision](adr/0012-live-reconciliation.md).
+
+## Optional reconciliation events
+
+Payment-only receivers can keep using `verifyLiveEvent`. To subscribe to case changes, upgrade to `verifyMerchantEvent`, verify the destination, then enable [case alerts](DISCREPANCIES.md#signed-alerts) in the merchant's dashboard. The combined stream uses separate version sequences for payments and cases. A replacement destination needs a new subscription.

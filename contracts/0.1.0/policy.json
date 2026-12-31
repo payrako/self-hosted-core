@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schema": {
+      "type": "number",
+      "const": 1
+    },
+    "strategy": {
+      "type": "string",
+      "enum": [
+        "priority",
+        "weighted",
+        "cost",
+        "success",
+        "latency"
+      ]
+    },
+    "order": {
+      "minItems": 1,
+      "maxItems": 2,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "atlas",
+          "boreal"
+        ]
+      }
+    },
+    "atlasWeight": {
+      "default": 50,
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100
+    },
+    "fallback": {
+      "type": "boolean"
+    },
+    "overrides": {
+      "default": [],
+      "maxItems": 7,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "currency": {
+            "type": "string",
+            "enum": [
+              "EUR",
+              "USD",
+              "JPY",
+              "KWD",
+              "XOF",
+              "GBP",
+              "CAD"
+            ]
+          },
+          "first": {
+            "type": "string",
+            "enum": [
+              "atlas",
+              "boreal"
+            ]
+          }
+        },
+        "required": [
+          "currency",
+          "first"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "schema",
+    "strategy",
+    "order",
+    "fallback"
+  ],
+  "additionalProperties": false
+}

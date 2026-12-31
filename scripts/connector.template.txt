@@ -1,0 +1,12 @@
+import type { Connector } from "../../modules/connectors/public-api";
+
+// Start with local effects. Replace the example capabilities and metrics before activation.
+export default function createConnector(): Connector {
+  return {
+    id: "CONNECTOR_ID",
+    mode: "simulation",
+    operations: ["payment", "refund"],
+    currencies: ["EUR", "USD"],
+    metrics: { cost: 30, success: 9800, latency: 200 },
+  };
+}

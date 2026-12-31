@@ -1,0 +1,61 @@
+{
+  "name": "@payrako/core",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "packageManager": "pnpm@11.20.0",
+  "engines": {
+    "node": ">=24.19.0"
+  },
+  "scripts": {
+    "lint": "node scripts/connectors.mjs verify && prettier --check src test scripts .dependency-cruiser.cjs && pnpm architecture",
+    "format": "prettier --write src test scripts .dependency-cruiser.cjs",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc",
+    "test": "pnpm build && node --test test/*.mjs",
+    "start": "node dist/main.js",
+    "worker": "node dist/worker.js",
+    "migrate": "node dist/db.js",
+    "contracts": "node dist/contracts.js",
+    "architecture": "depcruise --config .dependency-cruiser.cjs src",
+    "test:upgrade": "pnpm build && node test/upgrade.cjs",
+    "connector:new": "node scripts/connectors.mjs new",
+    "connectors:sync": "node scripts/connectors.mjs sync",
+    "connector:check": "pnpm build && node scripts/connectors.mjs check"
+  },
+  "dependencies": {
+    "@adyen/api-library": "32.3.0",
+    "@fontsource/urbanist": "5.3.1",
+    "@nestjs/common": "12.8.0",
+    "@nestjs/core": "12.8.0",
+    "@nestjs/platform-express": "12.8.0",
+    "@opentelemetry/api": "1.10.0",
+    "@opentelemetry/exporter-metrics-otlp-http": "0.303.0",
+    "@opentelemetry/exporter-trace-otlp-http": "0.303.0",
+    "@opentelemetry/sdk-metrics": "3.2.0",
+    "@opentelemetry/sdk-node": "0.303.0",
+    "csv-parse": "7.0.3",
+    "i18n-iso-countries": "7.14.0",
+    "ipaddr.js": "2.2.0",
+    "nodemailer": "11.4.1",
+    "otpauth": "9.6.0",
+    "pdfkit": "0.21.0",
+    "pg": "8.23.1",
+    "reflect-metadata": "0.2.2",
+    "rxjs": "7.8.2",
+    "stripe": "23.4.0",
+    "yaml": "2.9.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/express": "5.0.6",
+    "@types/node": "24.10.1",
+    "@types/nodemailer": "8.0.2",
+    "@types/pdfkit": "0.17.7",
+    "@types/pg": "8.23.1",
+    "dependency-cruiser": "18.9.1",
+    "fast-check": "5.0.1",
+    "prettier": "3.10.3",
+    "typescript": "5.9.3"
+  }
+}

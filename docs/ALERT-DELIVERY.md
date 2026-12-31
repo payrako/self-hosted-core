@@ -1,0 +1,36 @@
+# Delivery reports for merchant alerts
+
+[Notification channels](NOTIFICATIONS.md) send reconciliation messages. This optional feature records what the provider reports about each new submission. It has no effect on payment callbacks, the delivery of signed case alerts to merchant servers, or login emails.
+
+## Before enabling
+
+1. Back up PostgreSQL and the live keyring separately. Apply migrations through [015](../migrations/015.sql). Upgrade the private live service before the matching console. Existing channels keep sending. Tracking is off initially. No past deliveries are inferred.
+2. Publish only `POST /hooks/alerts/{provider}/{channel}` from the dashboard over HTTPS. Preserve the exact path, body and provider headers. Reject compressed bodies, query strings and requests larger than 64 KiB. Keep the private live port and dashboard session endpoints private. Redact bodies and authorization or signature headers from logs and traces.
+3. Set `PAYRAKO_ALERT_ORIGIN` on the **live service** to the canonical public HTTPS origin serving the hook paths. Use a hostname with no path, query, user information or custom port. Restart the service. Without an origin the console supplies relative paths for manually registered providers. Twilio needs the exact URL and cannot enable tracking without this setting.
+4. Select the merchant as an individual owner or administrator and open **Reconciliation → Cases and alerts → Email and SMS**. Verify the recipient first. Choose **Set up tracking** on its channel. Each configured channel has its own URL. Configure the provider, enter the dedicated verification secret and confirm with a password and second factor if enabled. Neither the channel sending credentials nor the webhook secret are returned by the API.
+5. **Send test** requests a real message and may incur charges. Confirm that the channel shows a last report time and open **Delivery history** on the corresponding row. A provider's generic test event has no matching message ID and will leave the channel waiting for its first report.
+
+## Provider configuration
+
+| Provider | Setup | Authentication and correlation |
+| --- | --- | --- |
+| [Resend](https://resend.com/docs/webhooks/verify-webhooks-requests) | Subscribe to `email.sent`, `email.delivery_delayed`, `email.delivered`, `email.bounced`, `email.failed`, `email.suppressed` and `email.complained`. | [Svix signing secret](https://docs.svix.com/receiving/verifying-payloads/how-manual) starting with `whsec_`. Preserve `svix-id`, `svix-timestamp` and `svix-signature`. Matches [data.email_id](https://resend.com/docs/webhooks/emails/delivered). |
+| [Djosend SMS](https://docs.djosend.com/tutorials/webhooks) | In the merchant portal register a `dlr` endpoint, save the `signingSecret` shown on creation and use `message.delivery_report`. | Keep `x-djosend-event-id`, `x-djosend-event-type`, `x-djosend-timestamp` and `x-djosend-signature`. Verify v1 HMAC-SHA256 over the timestamp and exact JSON. The adapter expects a message ID and delivery status in `data`. Validate this mapping with a real provider sample before going live. |
+| [Brevo email and SMS](https://developers.brevo.com/docs/transactional-webhooks) | Create a transactional webhook for the correct medium. Use [bearer authentication](https://developers.brevo.com/docs/secured-webhooks). Generate a dedicated token in the console or supply at least 32 characters. Enter the same value at both ends. | Forward `Authorization: Bearer …` on this path only. This is a shared token, without a per-payload signature. Match `message-id` and `event` for email, or `messageId` and `msg_status` for SMS. The webhook subscription ID repeats and cannot identify messages. |
+| [Twilio SMS](https://www.twilio.com/docs/messaging/guides/track-outbound-message-status) | Payrako sets `StatusCallback` on each new tracked SMS. Supply the matching account Auth Token for [default request signing](https://www.twilio.com/docs/usage/webhooks/webhooks-security). The API key used to send remains separate. | Preserve the form and `X-Twilio-Signature`. Verification uses the operator's exact URL and every form field, including new fields, with the default HMAC-SHA1 scheme. Account SID and Message SID must match. Custom Twilio signing schemes require a separate adapter. |
+
+Resend and Djosend signed request timestamps have a five-minute tolerance. Keep host clocks in sync. A missing or invalid credential is refused. Duplicate, irrelevant and unmatched authenticated reports receive a successful acknowledgement without changing unrelated jobs. Brevo and Twilio callbacks have no assumed timestamp guarantee. Scope and deduplicate them by channel, tracking period, provider reference and state. Do not subscribe to opens, clicks or inbound texts.
+
+## Interpreting the log
+
+- **Accepted** records a provider acknowledgement. **Pending**, **Sent** and **Delayed** still await a final result. After 24 hours without a final result, the job appears as unconfirmed in the review queue. A late callback can still confirm it.
+- **Delivered** records provider delivery, with no inference that a person read the message. Permanent bounces, failures, blocking and spam complaints require review. A temporary bounce is a delay. Contradictory final results stay visible as a conflict. Examine the provider log before deciding on a new send. Tracking never resends an accepted message.
+- Review is separate from delivery. Marking a report reviewed clears the outstanding issue. The incident remains in the history and totals. New material evidence may reopen review. Dashboard totals cover tracked submissions accepted within 90 days. Times show when Payrako received each type of evidence.
+- Rotating the verification secret takes effect immediately. Old signatures are refused. Pausing a channel stops new sends and keeps inbound tracking. Disabling tracking erases the webhook secret, closes pending tracking and leaves alert rules in place. Removing a channel or replacing its sending credentials stops tracking. Remove provider subscriptions separately.
+- No webhook body, raw message identifier or recipient is copied into the delivery journal. An authenticated report that beats its HTTP response can be matched for ten minutes while a submission is in progress. An hourly cleanup removes abandoned reports. Linked reports expire with the job history.
+
+## Operations and rollback
+
+The [live contract](../contracts/0.1.0/live.json) adds `track` and `untrack` commands with separate channel and tracking versions. History accepts `delivered`, `waiting` and `undelivered` filters alongside prior options. Review failed or unconfirmed messages at the bell. For a persistent lack of reports, check public ingress, provider event subscriptions, system time, URL, credential rotation and provider logs. A missing provider submission ID cannot be matched by guessing from phone number or time.
+
+Before downgrade, turn off tracking on every channel, remove subscriptions, wait for in-flight callbacks and stop the live process. Keep the additive schema and keyrings. Revert the live and dashboard images together. Re-enable channels individually after a later upgrade. See [ADR 0017](adr/0017-alert-delivery.md).

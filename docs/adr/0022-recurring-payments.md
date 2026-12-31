@@ -1,0 +1,5 @@
+# One calendar with provider-bound mandates
+
+The subscription owns a fixed UTC calendar. The merchant and payer approve immutable terms. A hosted first payment collects consent and a provider-specific mandate. Subsequent debits use the original account only. The merchant-owned schedule survives API key rotation after enrollment. A separate live operator gate and per-merchant switch stop future debits. With a customer-present method, every occurrence must be approved by the payer.
+
+Provider-managed billing calendars would split pause, cancellation, reconciliation and retry semantics across providers. Our calendar reserves each occurrence under the same merchant lock used by Live Collections. Calls take place after commit. Missing acknowledgements retain their reservation. No automatic retry, catch-up burst or transfer to another processor is permitted. The resulting payment stays in the existing ledger for reconciliation, dispute and refund handling. A provider credential or card change that requires a different mandate requires fresh approval.
